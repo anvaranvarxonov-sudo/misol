@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Gravity Shift Platformer</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+html,body{
+margin:0;
+padding:0;
+overflow:hidden;
+background:#020617;
+font-family:Inter,sans-serif;
+}
+canvas{
+display:block;
+width:100vw;
+height:100vh;
+}
+.ui{
+position:fixed;
+top:0;
+left:0;
+width:100%;
+padding:16px;
+display:flex;
+justify-content:space-between;
+color:white;
+pointer-events:none;
+z-index:10;
+font-weight:700;
+}
+.overlay{
+position:fixed;
+inset:0;
+display:flex;
+align-items:center;
+justify-content:center;
+background:rgba(0,0,0,.7);
+backdrop-filter:blur(8px);
+color:white;
+font-size:48px;
+font-weight:900;
+letter-spacing:2px;
+opacity:0;
+pointer-events:none;
+transition:.4s;
+z-index:20;
+}
+.overlay.active{
+opacity:1;
+}
+.hint{
+position:fixed;
+bottom:16px;
+left:50%;
+transform:translateX(-50%);
+color:#cbd5e1;
+font-size:14px;
+background:rgba(15,23,42,.7);
+padding:10px 18px;
+border-radius:999px;
+backdrop-filter:blur(8px);
+}
+</style>
+</head>
+<body>
+
+<div class="ui">
+<div id="score">Score: 0</div>
+<div id="gravity">Gravity: DOWN</div>
+</div>
+
+<div class="overlay" id="overlay"></div>
+
+<div class="hint">
+Move: WASD / Arrows • Jump: Space • Gravity Shift: G
+</div>
+
+<canvas id="game"></canvas>
+
+<script>
+class Vector2{
+constructor(x=0,y=0){
+this.x=x;
+this.y=y;
+}
+}
+
+class Particle{
+constructor(x,y,color){
+this.x=x;
+this.y=y;
+this.vx=(Math.random()-.5)*6;
+this.vy=(Math.random()-.5)*6;
+this.life=40;
+this.color=color;
+this.size=Math.random()*4+2;
+}
+update(){
+this.x+=this.vx;
+this.y+=this.vy;
+this.life--;
+this.vy+=0.08;
+}
+render(ctx,camera){
+ctx.globalAlpha=this.life/40;
+ctx.fillStyle=this.color;
+ctx.beginPath();
+ctx.arc(this.x-camera.x,this.y-camera.y,this.size,0,Math.PI*2);
+ctx.fill();
+ctx.globalAlpha=1;
+}
+}
+
+class Entity{
+constructor(x,y,w,h){
+this.pos=new Vector2(x,y);
+this.vel=new Vector2();
+this.width=w;
+this.height=h;
+this.onGround=false;
+}
+intersects(other){
+return (
+this.pos.x < other.pos.x + other.width &&
+this.pos.x + this.width > other.pos.x &&
+this.pos.y < other.pos.y + other.height &&
+this.pos.y + this.height > other.pos.y
+);
+}
+}
+
+class Tile extends Entity{
+constructor(x,y,w,h,type='ground'){
+super(x,y,w,h);
+this.type=type;
+}
+render(ctx,camera){
+let grad=ctx.createLinearGradient(
+this.pos.x-camera.x,
+this.pos.y-camera.y,
+this.pos.x-camera.x,
+this.pos.y+this.height-camera.y
+);
+grad.addColorStop(0,'#f59e0b');
+grad.addColorStop(1,'#78350f');
+ctx.fillStyle=grad;
+ctx.fillRect(
+this.pos.x-camera.x,
+this.pos.y-camera.y,
+this.width,
+this.height
+);
+}
+}
+
+class Player extends Entity{
+constructor(x,y){
+super(x,y,42,52);
+this.speed=0.8;
+this.maxSpeed=6;
+this.jumpForce=15;
+this.friction=0.82;
+this.gravity=0.8;
+this.gravityDirection=1;
+this.score=0;
+this.dead=false;
+}
+flipGravity(){
+this.gravityDirection*=-1;
+document.getElementById('gravity').innerText='Gravity: '+(this.gravityDirection===1?'DOWN':'UP');
+}
+jump(){
+if(this.onGround){
+this.vel.y=-this.jumpForce*this.gravityDirection;
+this.onGround=false;
+}
+}
+update(input,tiles){
+if(input.left) this.vel.x-=this.speed;
+if(input.right) this.vel.x+=this.speed;
+this.vel.x*=this.friction;
+
+if(this.vel.x>this.maxSpeed) this.vel.x=this.maxSpeed;
+if(this.vel.x<-this.maxSpeed) this.vel.x=-this.maxSpeed;
+
+this.vel.y+=this.gravity*this.gravityDirection;
+
+this.pos.x+=this.vel.x;
+this.collide(tiles,'x');
+
+this.pos.y+=this.vel.y;
+this.collide(tiles,'y');
+}
+collide(tiles,axis){
+for(let tile of tiles){
+if(this.intersects(tile)){
+if(axis==='x'){
+if(this.vel.x>0) this.pos.x=tile.pos.x-this.width;
+if(this.vel.x<0) this.pos.x=tile.pos.x+tile.width;
+this.vel.x=0;
+}
+if(axis==='y'){
+if(this.gravityDirection===1){
+if(this.vel.y>0){
+this.pos.y=tile.pos.y-this.height;
+this.onGround=true;
+}
+}else{
+if(this.vel.y<0){
+this.pos.y=tile.pos.y+tile.height;
+this.onGround=true;
+}
+}
+this.vel.y=0;
+}
+}
+}
+}
+render(ctx,camera){
+ctx.save();
+ctx.translate(this.pos.x-camera.x+this.width/2,this.pos.y-camera.y+this.height/2);
+if(this.gravityDirection===-1){
+ctx.scale(1,-1);
+}
+let gradient=ctx.createLinearGradient(0,-20,0,20);
+gradient.addColorStop(0,'#60a5fa');
+gradient.addColorStop(1,'#1d4ed8');
+
+ctx.fillStyle=gradient;
+ctx.fillRect(-21,-26,this.width,this.height);
+
+ctx.restore();
+}
+}
+
+const canvas=document.getElementById('game');
+const ctx=canvas.getContext('2d');
+
+function resize(){
+canvas.width=window.innerWidth;
+canvas.height=window.innerHeight;
+}
+resize();
+window.addEventListener('resize',resize);
+
+const player=new Player(100,100);
+
+const tiles=[];
+for(let i=0;i<80;i++){
+tiles.push(new Tile(i*64,600,64,64));
+}
+tiles.push(new Tile(500,450,180,40));
+tiles.push(new Tile(900,350,180,40));
+tiles.push(new Tile(1300,500,180,40));
+
+const input={left:false,right:false};
+
+window.addEventListener('keydown',e=>{
+if(['ArrowLeft','a','A'].includes(e.key)) input.left=true;
+if(['ArrowRight','d','D'].includes(e.key)) input.right=true;
+if([' ','ArrowUp','w','W'].includes(e.key)) player.jump();
+if(['g','G'].includes(e.key)) player.flipGravity();
+});
+
+window.addEventListener('keyup',e=>{
+if(['ArrowLeft','a','A'].includes(e.key)) input.left=false;
+if(['ArrowRight','d','D'].includes(e.key)) input.right=false;
+});
+
+const camera={x:0,y:0};
+
+function background(){
+let sky=ctx.createLinearGradient(0,0,0,canvas.height);
+sky.addColorStop(0,'#0f172a');
+sky.addColorStop(1,'#1e293b');
+ctx.fillStyle=sky;
+ctx.fillRect(0,0,canvas.width,canvas.height);
+}
+
+function loop(){
+ctx.clearRect(0,0,canvas.width,canvas.height);
+background();
+
+player.update(input,tiles);
+
+camera.x=player.pos.x-canvas.width/2;
+camera.y=player.pos.y-canvas.height/2;
+
+for(let tile of tiles){
+tile.render(ctx,camera);
+}
+
+player.render(ctx,camera);
+
+requestAnimationFrame(loop);
+}
+
+loop();
+</script>
+
+</body>
+</html>
